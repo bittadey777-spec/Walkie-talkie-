@@ -1,0 +1,281 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidChannelCode(code) {
+      return code is string && code.size() >= 4 && code.size() <= 16 && code.matches('^[A-Z0-9_\\-]+$');
+    }
+
+    function isValidMemberList(members) {
+      return members is list &&
+             members.size() >= 1 &&
+             members.size() <= 50 &&
+             members[0] is string;
+    }
+
+    function isValidWaveform(waveform) {
+      return waveform is list &&
+             waveform.size() <= 40 &&
+             (waveform.size() == 0 || waveform[0] is int);
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.callsign is string && data.callsign.size() >= 2 && data.callsign.size() <= 30 &&
+             data.rogerBeepEnabled is bool &&
+             data.monitorSelfEnabled is bool;
+    }
+
+    function isValidChannel(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.name is string && data.name.size() >= 2 && data.name.size() <= 40 &&
+             data.frequencyLabel is string && data.frequencyLabel.size() >= 3 && data.frequencyLabel.size() <= 24 &&
+             isValidChannelCode(data.channelCode) &&
+             isValidMemberList(data.memberUids) &&
+             data.activeSpeakerId is string && data.activeSpeakerId.size() <= 128 &&
+             data.activeSpeakerName is string && data.activeSpeakerName.size() <= 40 &&
+             data.activeTransmissionId is string && data.activeTransmissionId.size() <= 128 &&
+             (!('pttStartedAt' in data) || (data.pttStartedAt is timestamp && data.pttStartedAt <= request.time));
+    }
+
+    function isValidTransmission(data) {
+      return data.channelId is string && isValidId(data.channelId) &&
+             data.speakerId is string && data.speakerId.size() >= 1 && data.speakerId.size() <= 128 &&
+             data.speakerName is string && data.speakerName.size() >= 1 && data.speakerName.size() <= 40 &&
+             isValidMemberList(data.memberUids) &&
+             (data.status == 'LIVE' || data.status == 'ENDED') &&
+             data.durationMs is int && data.durationMs >= 0 && data.durationMs <= 120000 &&
+             data.frameCount is int && data.frameCount >= 0 && data.frameCount <= 500 &&
+             (data.sampleRate == 8000 || data.sampleRate == 16000) &&
+             isValidWaveform(data.waveform);
+    }
+
+    function isValidAudioFrame(data) {
+      return data.transmissionId is string && isValidId(data.transmissionId) &&
+             data.speakerId is string && data.speakerId.size() >= 1 && data.speakerId.size() <= 128 &&
+             isValidMemberList(data.memberUids) &&
+             data.seq is int && data.seq >= 0 && data.seq <= 500 &&
+             data.encoding == 'IMA_ADPCM_16K' &&
+             data.audioBase64 is string && data.audioBase64.size() >= 1 && data.audioBase64.size() <= 48000 &&
+             data.rmsLevel is int && data.rmsLevel >= 0 && data.rmsLevel <= 100;
+    }
+
+    // 1. User Profile & Settings
+    match /users/{userId} {
+      allow get, list: if isSignedIn() && request.auth.uid == userId;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'callsign', 'rogerBeepEnabled', 'monitorSelfEnabled', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'callsign', 'rogerBeepEnabled', 'monitorSelfEnabled', 'createdAt', 'updatedAt']) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['callsign', 'rogerBeepEnabled', 'monitorSelfEnabled', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // 2. Walkie-Talkie Channels
+    match /channels/{channelId} {
+      allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+      allow get: if isSignedIn() && isValidId(channelId);
+
+      allow create: if isSignedIn() &&
+                       isValidId(channelId) &&
+                       isValidChannel(incoming()) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().channelCode == channelId &&
+                       incoming().memberUids.size() == 1 &&
+                       request.auth.uid in incoming().memberUids &&
+                       incoming().activeSpeakerId == '' &&
+                       incoming().activeSpeakerName == '' &&
+                       incoming().activeTransmissionId == '' &&
+                       incoming().keys().hasAll([
+                         'ownerId', 'name', 'frequencyLabel', 'channelCode', 'memberUids',
+                         'activeSpeakerId', 'activeSpeakerName', 'activeTransmissionId',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'ownerId', 'name', 'frequencyLabel', 'channelCode', 'memberUids',
+                         'activeSpeakerId', 'activeSpeakerName', 'activeTransmissionId',
+                         'pttStartedAt', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+
+      allow update: if isSignedIn() &&
+                       isValidId(channelId) &&
+                       isValidChannel(incoming()) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().channelCode == existing().channelCode &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time && (
+                         // Action 1: Join channel by exact code (adds only self)
+                         (
+                           !(request.auth.uid in existing().memberUids) &&
+                           existing().memberUids.size() < 50 &&
+                           incoming().memberUids.hasAll(existing().memberUids) &&
+                           incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+                           request.auth.uid in incoming().memberUids &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt'])
+                         ) ||
+                         // Action 2: Leave channel (non-owner removes only self)
+                         (
+                           request.auth.uid in existing().memberUids &&
+                           request.auth.uid != existing().ownerId &&
+                           !(request.auth.uid in incoming().memberUids) &&
+                           existing().memberUids.hasAll(incoming().memberUids) &&
+                           incoming().memberUids.size() == existing().memberUids.size() - 1 &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt'])
+                         ) ||
+                         // Action 3: Claim PTT floor when idle or stale (> 60s)
+                         (
+                           request.auth.uid in existing().memberUids &&
+                           (
+                             existing().activeSpeakerId == '' ||
+                             ('pttStartedAt' in existing() && existing().pttStartedAt is timestamp && existing().pttStartedAt < request.time - duration.value(60, 's'))
+                           ) &&
+                           incoming().activeSpeakerId == request.auth.uid &&
+                           incoming().activeTransmissionId.size() > 0 &&
+                           ('pttStartedAt' in incoming()) &&
+                           incoming().pttStartedAt is timestamp && incoming().pttStartedAt <= request.time &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'activeSpeakerId', 'activeSpeakerName', 'activeTransmissionId', 'pttStartedAt', 'updatedAt'
+                           ])
+                         ) ||
+                         // Action 4: Release PTT floor (speaker or channel owner)
+                         (
+                           request.auth.uid in existing().memberUids &&
+                           (existing().activeSpeakerId == request.auth.uid || existing().ownerId == request.auth.uid) &&
+                           incoming().activeSpeakerId == '' &&
+                           incoming().activeSpeakerName == '' &&
+                           incoming().activeTransmissionId == '' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'activeSpeakerId', 'activeSpeakerName', 'activeTransmissionId', 'updatedAt'
+                           ])
+                         ) ||
+                         // Action 5: Owner edits channel name/frequency
+                         (
+                           request.auth.uid == existing().ownerId &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'frequencyLabel', 'updatedAt'])
+                         )
+                       );
+
+      allow delete: if isSignedIn() && isValidId(channelId) && existing().ownerId == request.auth.uid;
+
+      // 3. Transmissions Subcollection
+      match /transmissions/{transmissionId} {
+        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+        allow get: if isSignedIn() && isValidId(channelId) && isValidId(transmissionId) && request.auth.uid in existing().memberUids;
+
+        allow create: if isSignedIn() &&
+                         isValidId(channelId) &&
+                         isValidId(transmissionId) &&
+                         isValidTransmission(incoming()) &&
+                         incoming().channelId == channelId &&
+                         incoming().speakerId == request.auth.uid &&
+                         incoming().status == 'LIVE' &&
+                         request.auth.uid in incoming().memberUids &&
+                         incoming().keys().hasAll([
+                           'channelId', 'speakerId', 'speakerName', 'memberUids',
+                           'status', 'durationMs', 'frameCount', 'sampleRate', 'waveform',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'channelId', 'speakerId', 'speakerName', 'memberUids',
+                           'status', 'durationMs', 'frameCount', 'sampleRate', 'waveform',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         exists(/databases/$(database)/documents/channels/$(channelId)) &&
+                         request.auth.uid in get(/databases/$(database)/documents/channels/$(channelId)).data.memberUids;
+
+        allow update: if isSignedIn() &&
+                         isValidId(channelId) &&
+                         isValidId(transmissionId) &&
+                         isValidTransmission(incoming()) &&
+                         existing().status == 'LIVE' &&
+                         existing().speakerId == request.auth.uid &&
+                         incoming().channelId == existing().channelId &&
+                         incoming().speakerId == existing().speakerId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'status', 'durationMs', 'frameCount', 'waveform', 'updatedAt'
+                         ]);
+
+        allow delete: if isSignedIn() &&
+                         isValidId(channelId) &&
+                         isValidId(transmissionId) && (
+                           existing().speakerId == request.auth.uid ||
+                           get(/databases/$(database)/documents/channels/$(channelId)).data.ownerId == request.auth.uid
+                         );
+
+        // 4. Real-Time Audio Frames Subcollection
+        match /frames/{frameId} {
+          allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+          allow get: if isSignedIn() && isValidId(channelId) && isValidId(transmissionId) && isValidId(frameId) && request.auth.uid in existing().memberUids;
+
+          allow create: if isSignedIn() &&
+                           isValidId(channelId) &&
+                           isValidId(transmissionId) &&
+                           isValidId(frameId) &&
+                           isValidAudioFrame(incoming()) &&
+                           incoming().transmissionId == transmissionId &&
+                           incoming().speakerId == request.auth.uid &&
+                           request.auth.uid in incoming().memberUids &&
+                           incoming().keys().hasAll([
+                             'transmissionId', 'speakerId', 'memberUids',
+                             'seq', 'encoding', 'audioBase64', 'rmsLevel', 'createdAt'
+                           ]) &&
+                           incoming().keys().hasOnly([
+                             'transmissionId', 'speakerId', 'memberUids',
+                             'seq', 'encoding', 'audioBase64', 'rmsLevel', 'createdAt'
+                           ]) &&
+                           incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+
+          allow update: if false;
+
+          allow delete: if isSignedIn() &&
+                           isValidId(channelId) &&
+                           isValidId(transmissionId) &&
+                           isValidId(frameId) &&
+                           existing().speakerId == request.auth.uid;
+        }
+      }
+    }
+  }
+}

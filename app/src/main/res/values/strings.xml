@@ -1,0 +1,16 @@
+<resources>
+    <string name="app_name">VoxCom</string>
+    <string name="tagline">Tactical Push-to-Talk Radio</string>
+    <string name="sign_in_with_google">Sign in with Google</string>
+    <string name="sign_out">Sign Out</string>
+    <string name="hold_to_talk">HOLD TO TALK</string>
+    <string name="transmitting">TRANSMITTING</string>
+    <string name="channel_busy">CHANNEL BUSY</string>
+    <string name="mic_permission_required">Microphone permission needed for Push-to-Talk</string>
+    <string name="grant_mic_permission">Enable Microphone</string>
+    <string name="create_channel">Create Channel</string>
+    <string name="join_channel">Join by Code</string>
+    <string name="radio_settings">Radio Settings</string>
+    <string name="recent_transmissions">RECENT TRANSMISSIONS</string>
+    <string name="no_transmissions_yet">Channel quiet. Hold PTT to broadcast.</string>
+</resources>

@@ -1,0 +1,6 @@
+{
+  "name": "VoxCom",
+  "description": "A real-time push-to-talk walkie talkie app for multi-channel audio streaming.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

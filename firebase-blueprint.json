@@ -1,0 +1,122 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user radio profile and audio preferences.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Authenticated user UID." },
+        "callsign": { "type": "string", "description": "Radio callsign handle shown to channel members." },
+        "rogerBeepEnabled": { "type": "boolean", "description": "Play classic walkie-talkie roger beep on PTT release." },
+        "monitorSelfEnabled": { "type": "boolean", "description": "Local echo test playback when testing mic." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "callsign", "rogerBeepEnabled", "monitorSelfEnabled", "createdAt", "updatedAt"]
+    },
+    "Channel": {
+      "title": "Channel",
+      "description": "Walkie-talkie radio channel with member list and active PTT floor lock.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "description": "Channel creator UID." },
+        "name": { "type": "string", "description": "Human-readable channel title." },
+        "frequencyLabel": { "type": "string", "description": "Display frequency label e.g. 462.562 MHz." },
+        "channelCode": { "type": "string", "description": "Uppercase join code matching document ID." },
+        "memberUids": { "type": "array", "description": "Bounded list of member UIDs (max 50)." },
+        "activeSpeakerId": { "type": "string", "description": "UID currently holding the PTT floor, or empty string." },
+        "activeSpeakerName": { "type": "string", "description": "Callsign currently holding the PTT floor, or empty string." },
+        "activeTransmissionId": { "type": "string", "description": "Active live transmission ID, or empty string." },
+        "pttStartedAt": { "type": "string", "format": "date-time", "description": "Optional server timestamp when current PTT started." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "frequencyLabel",
+        "channelCode",
+        "memberUids",
+        "activeSpeakerId",
+        "activeSpeakerName",
+        "activeTransmissionId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Transmission": {
+      "title": "Transmission",
+      "description": "A single push-to-talk audio broadcast session within a channel.",
+      "type": "object",
+      "properties": {
+        "channelId": { "type": "string", "description": "Parent channel document ID." },
+        "speakerId": { "type": "string", "description": "Transmitting user UID." },
+        "speakerName": { "type": "string", "description": "Transmitting user callsign." },
+        "memberUids": { "type": "array", "description": "Denormalized channel member UIDs (max 50)." },
+        "status": { "type": "string", "enum": ["LIVE", "ENDED"], "description": "Transmission lifecycle status." },
+        "durationMs": { "type": "integer", "description": "Total duration in milliseconds." },
+        "frameCount": { "type": "integer", "description": "Number of streamed audio frames." },
+        "sampleRate": { "type": "integer", "description": "Audio sample rate in Hz (8000 or 16000)." },
+        "waveform": { "type": "array", "description": "Normalized 0..100 RMS bars (max 40)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": [
+        "channelId",
+        "speakerId",
+        "speakerName",
+        "memberUids",
+        "status",
+        "durationMs",
+        "frameCount",
+        "sampleRate",
+        "waveform",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AudioFrame": {
+      "title": "AudioFrame",
+      "description": "Encoded push-to-talk audio chunk streamed in real time.",
+      "type": "object",
+      "properties": {
+        "transmissionId": { "type": "string", "description": "Parent transmission document ID." },
+        "speakerId": { "type": "string", "description": "Transmitting user UID." },
+        "memberUids": { "type": "array", "description": "Denormalized member UIDs authorized to receive frame." },
+        "seq": { "type": "integer", "description": "Zero-based frame sequence index." },
+        "encoding": { "type": "string", "enum": ["IMA_ADPCM_16K"], "description": "Audio frame codec." },
+        "audioBase64": { "type": "string", "description": "Base64-encoded IMA-ADPCM frame payload." },
+        "rmsLevel": { "type": "integer", "description": "Normalized RMS amplitude 0..100." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." }
+      },
+      "required": [
+        "transmissionId",
+        "speakerId",
+        "memberUids",
+        "seq",
+        "encoding",
+        "audioBase64",
+        "rmsLevel",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private radio profile and settings per authenticated user."
+    },
+    "/channels/{channelId}": {
+      "schema": { "$ref": "#/entities/Channel" },
+      "description": "Radio channels indexed by channel join code."
+    },
+    "/channels/{channelId}/transmissions/{transmissionId}": {
+      "schema": { "$ref": "#/entities/Transmission" },
+      "description": "Real-time and archived PTT transmissions in a channel."
+    },
+    "/channels/{channelId}/transmissions/{transmissionId}/frames/{frameId}": {
+      "schema": { "$ref": "#/entities/AudioFrame" },
+      "description": "Sequential encoded audio frames streamed during a transmission."
+    }
+  }
+}
